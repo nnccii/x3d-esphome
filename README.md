@@ -74,6 +74,7 @@ x3d_sniffer:
       # restore_mode: RESTORE_DEFAULT_OFF (default) keeps its last state across reboots, OFF the first time
     result:
       name: "Controller result"  # text sensor with the outcome of the last operation
+    poll_interval: 10min     # optional: grouped read of 16 11 of the zones with a controller_slot (0 = off)
 ```
 
 A thermostat can also get a Home Assistant **climate** entity (off / heat, setpoint, room temperature):
@@ -101,6 +102,8 @@ Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
   `pair()`. The controller opens pairing (message type `02`, header `85 98 00`, target `ff1f`, first free slot,
   state `e0`), the receiver answers with a token, the controller sends it back with state `e5`.
 - Unpairing sends a reset (action `00`, register `e0 00`) to the slot.
+- Removing the receiver from the Tydom app afterwards (Tydom reset of its own slot) keeps our association: the
+  receiver still answers our reads.
 - Each message is sent 5 times (pass counter 4 to 0) and answers are collected for 2 to 6 s.
 - Safety: one operation at a time, listen before talk (no transmission within 400 ms of a received frame),
   transmit time accounted per rolling hour, refused when the switch is off.

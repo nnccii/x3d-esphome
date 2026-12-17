@@ -90,6 +90,10 @@ void X3DSniffer::set_zone_on(int slot, bool on) {
 }
 
 void X3DSniffer::poll() {
+  if (!this->tx_allowed_) {
+    this->result_("refused: transmit not allowed (switch off)");
+    return;
+  }
   uint16_t target = 0;
   for (auto &th : this->thermostats_)
     if (th.controller_slot >= 0)
@@ -229,6 +233,21 @@ void X3DSniffer::controller_setup_() {
 }
 
 void X3DSniffer::controller_loop_() {
+  // Automatic poll: first one 60 s after boot, then every poll_interval (only when transmitting is allowed and
+  // some zone with a controller slot is paired).
+  if (this->poll_interval_ms_ > 0 && this->tx_allowed_ && this->queue_.empty() && this->op_ == Op::NONE) {
+    uint32_t now = millis();
+    bool due = this->last_poll_ms_ == 0 ? now > 60000 : now - this->last_poll_ms_ >= this->poll_interval_ms_;
+    if (due) {
+      this->last_poll_ms_ = now;
+      uint16_t target = 0;
+      for (auto &th : this->thermostats_)
+        if (th.controller_slot >= 0)
+          target |= 1 << th.controller_slot;
+      if (target & this->state_.paired)
+        this->enqueue_(Op::READ, target & this->state_.paired, 0x1611, 0);
+    }
+  }
   if (this->op_ == Op::NONE && !this->queue_.empty()) {
     Request r = this->queue_.front();
     this->queue_.erase(this->queue_.begin());

@@ -91,6 +91,7 @@ class X3DSniffer : public Component,
     this->max_airtime_ms_ = max_airtime_ms_per_hour;
   }
   void set_transmit_switch(TransmitSwitch *s) { this->tx_switch_ = s; }
+  void set_poll_interval(uint32_t ms) { this->poll_interval_ms_ = ms; }
   void set_result_sensor(text_sensor::TextSensor *s) { this->result_sensor_ = s; }
   void set_transmit_allowed(bool allowed);
 
@@ -191,6 +192,8 @@ class X3DSniffer : public Component,
   uint8_t ctrl_network_{4};
   int8_t ctrl_power_dbm_{9};
   uint32_t max_airtime_ms_{3000};
+  uint32_t poll_interval_ms_{0};   // automatic grouped read of 16 11 (0 = off)
+  uint32_t last_poll_ms_{0};
   TransmitSwitch *tx_switch_{nullptr};
   text_sensor::TextSensor *result_sensor_{nullptr};
   bool tx_allowed_{false};

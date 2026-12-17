@@ -45,6 +45,7 @@ CONF_POWER = "power_dbm"
 CONF_MAX_AIRTIME = "max_airtime_per_hour"
 CONF_TRANSMIT_ALLOWED = "transmit_allowed"
 CONF_RESULT = "result"
+CONF_POLL_INTERVAL = "poll_interval"
 
 
 def radio_id(value):
@@ -101,6 +102,12 @@ CONTROLLER_SCHEMA = cv.Schema(
             default_restore_mode="RESTORE_DEFAULT_OFF",
         ),
         cv.Optional(CONF_RESULT): text_sensor.text_sensor_schema(icon="mdi:message-reply-text"),
+        # Grouped read of 16 11 (setpoint + on / off) of every zone with a controller slot, 60 s after boot then
+        # at this interval, so that the climate entities stay right without a Tydom. 0 = off.
+        cv.Optional(CONF_POLL_INTERVAL, default="0s"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Any(cv.Range(max=cv.TimePeriod(milliseconds=0)), cv.Range(min=cv.TimePeriod(minutes=2))),
+        ),
     }
 )
 
@@ -190,5 +197,6 @@ async def to_code(config):
         sw = await switch.new_switch(ctrl[CONF_TRANSMIT_ALLOWED])
         cg.add(sw.set_parent(var))
         cg.add(var.set_transmit_switch(sw))
+        cg.add(var.set_poll_interval(ctrl[CONF_POLL_INTERVAL].total_milliseconds))
         if CONF_RESULT in ctrl:
             cg.add(var.set_result_sensor(await text_sensor.new_text_sensor(ctrl[CONF_RESULT])))
