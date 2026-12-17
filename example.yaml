@@ -44,7 +44,8 @@ x3d_sniffer:
     name: "Valid frames"
   frames_bad:
     name: "Bad CRC frames"
-  # Raw text of the last frame (first copy only, ignored devices excluded): handy to identify devices.
+  # Raw text of the last frame (first copy only): handy to identify devices. Frames of the devices in
+  # raw_ignore are left out, except for the controller (box_id): only its routine polls are left out.
   frame:
     name: "Last frame"
   # Device id of the Tydom box, as the 3 bytes appear in its frames (bytes 5-7). Its reads and writes are

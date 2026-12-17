@@ -187,6 +187,13 @@ void X3DSniffer::read_frame_() {
   for (uint32_t id : this->raw_ignore_)
     if (id == dev)
       ignored = true;
+  // Controller frames stay out of the text sensor only for its routine polls (reads of 16 11, 16 41 and
+  // 15 11): anything else it sends (writes, other registers, pairing...) is worth seeing.
+  if (ignored && dev == this->box_id_) {
+    bool routine = buf[0] >= 28 && buf[4] == 0x0c && (buf[23] & 0x0F) == 0x01 &&
+                   ((buf[24] == 0x16 && (buf[25] == 0x11 || buf[25] == 0x41)) || (buf[24] == 0x15 && buf[25] == 0x11));
+    ignored = routine;
+  }
   if (ignored) {
     ESP_LOGD(TAG, "frame %06x rssi=%d.%d %s", (unsigned) dev, rssi10 / 10, abs(rssi10 % 10), hex);
   } else {
