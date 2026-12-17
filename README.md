@@ -23,6 +23,8 @@ installation sends.
 - 10 µF + 100 nF between 3V3 and GND close to the module
 - Antenna: a 8.2 cm straight wire (quarter wave) on the ANA pad
 
+![Wiring of the XIAO ESP32-C3 and the RFM69HW](wiring.svg)
+
 | RFM69 | XIAO ESP32-C3 | GPIO |
 |-------|---------------|------|
 | NSS   | D2            | 4    |
