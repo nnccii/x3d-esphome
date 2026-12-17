@@ -242,11 +242,17 @@ void X3DSniffer::decode_thermostat_(const uint8_t *buf) {
     if (buf[0] >= 17 && buf[4] == 0x0f && buf[11] == 0x08 && buf[12] == 0x00) {
       float temperature = (int16_t) (buf[13] | buf[14] << 8) / 100.0f;
       ESP_LOGI(TAG, "%06x: temperature %.2f degC", (unsigned) dev, temperature);
-      if (th.temperature != nullptr && temperature > -30 && temperature < 60)
-        th.temperature->publish_state(temperature);
+      if (temperature > -30 && temperature < 60) {
+        if (th.temperature != nullptr)
+          th.temperature->publish_state(temperature);
+        if (th.climate != nullptr) {
+          th.climate->current_temperature = temperature;
+          th.climate->publish_state();
+        }
+      }
     } else if (buf[0] >= 32 && buf[4] == 0x0c && buf[23] == 0x09 && buf[24] == 0x16 && buf[25] == 0x31) {
-      ESP_LOGI(TAG, "%06x: setpoint %.1f degC (mode 0x%02x)", (unsigned) dev, buf[28] / 2.0f, buf[29]);
-      this->publish_setpoint_(th, buf[28], "thermostat");
+      ESP_LOGI(TAG, "%06x: writes 16 31 = %02x %02x", (unsigned) dev, buf[28], buf[29]);
+      this->apply_write_1631_(th, buf[28], buf[29], "thermostat");
     }
     return;
   }
@@ -259,6 +265,96 @@ void X3DSniffer::publish_setpoint_(Thermostat &th, uint8_t value2, const char *s
   ESP_LOGI(TAG, "zone %d: setpoint %.1f degC (%s)", th.zone, value2 / 2.0f, source);
   if (th.setpoint != nullptr)
     th.setpoint->publish_state(value2 / 2.0f);
+}
+
+void X3DSniffer::apply_read_1611_(Thermostat &th, uint8_t b0, uint8_t b1, const char *source) {
+  if (b1 != th.last_flags) {
+    th.last_flags = b1;
+    ESP_LOGI(TAG, "zone %d: status 0x%02x (%s)", th.zone, b1, source);
+  }
+  bool off = (b1 & 0x20) != 0;  // 0x20 = disabled (receiver off), the setpoint then reads 0xf5
+  if (!off)
+    this->publish_setpoint_(th, b0, source);
+  this->publish_climate_(th, off ? 1 : 0, off ? -1 : b0, source);
+}
+
+void X3DSniffer::apply_write_1631_(Thermostat &th, uint8_t b0, uint8_t b1, const char *source) {
+  if (b0 == 0xff) {  // ff 01 = off, ff 00 = back on (the receiver restores its setpoint)
+    if (b1 == 0x01 || b1 == 0x00)
+      this->publish_climate_(th, b1 == 0x01 ? 1 : 0, -1, source);
+    return;
+  }
+  this->publish_setpoint_(th, b0, source);
+  this->publish_climate_(th, -1, b0, source);
+}
+
+void X3DSniffer::publish_climate_(Thermostat &th, int off, int setpoint2, const char *source) {
+  if (th.climate == nullptr)
+    return;
+  bool changed = false;
+  if (off >= 0) {
+    auto mode = off ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT;
+    if (th.climate->mode != mode) {
+      th.climate->mode = mode;
+      changed = true;
+    }
+  }
+  if (setpoint2 >= 10 && setpoint2 <= 70 && th.climate->target_temperature != setpoint2 / 2.0f) {
+    th.climate->target_temperature = setpoint2 / 2.0f;
+    changed = true;
+  }
+  if (changed) {
+    ESP_LOGI(TAG, "zone %d: %s, setpoint %.1f (%s)", th.zone,
+             th.climate->mode == climate::CLIMATE_MODE_OFF ? "off" : "heat", th.climate->target_temperature, source);
+    th.climate->publish_state();
+  }
+}
+
+climate::ClimateTraits X3DClimate::traits() {
+  climate::ClimateTraits traits;
+  traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
+  traits.set_supported_modes({climate::CLIMATE_MODE_OFF, climate::CLIMATE_MODE_HEAT});
+  traits.set_visual_min_temperature(5.0f);
+  traits.set_visual_max_temperature(30.0f);
+  traits.set_visual_target_temperature_step(0.5f);
+  traits.set_visual_current_temperature_step(0.01f);
+  return traits;
+}
+
+void X3DClimate::control(const climate::ClimateCall &call) {
+  if (this->parent_ != nullptr)
+    this->parent_->climate_control(this->index_, call);
+}
+
+void X3DSniffer::climate_control(size_t index, const climate::ClimateCall &call) {
+  if (index >= this->thermostats_.size())
+    return;
+  Thermostat &th = this->thermostats_[index];
+#ifdef USE_X3D_CONTROLLER
+  int slot = th.controller_slot;
+  if (slot >= 0 && this->tx_allowed_ && (this->state_.paired & (1 << slot))) {
+    // Nothing is shown before the receiver acknowledges: the state is updated from the answers.
+    bool turning_on = false;
+    if (call.get_mode().has_value()) {
+      bool on = *call.get_mode() != climate::CLIMATE_MODE_OFF;
+      turning_on = on;
+      this->enqueue_(Op::WRITE, 1 << slot, 0x1631, on ? 0x00ff : 0x01ff);
+    }
+    if (call.get_target_temperature().has_value() &&
+        (turning_on || (th.climate->mode != climate::CLIMATE_MODE_OFF && !call.get_mode().has_value()))) {
+      int value2 = (int) (*call.get_target_temperature() * 2.0f + 0.5f);
+      if (value2 >= 10 && value2 <= 60)
+        this->enqueue_(Op::WRITE, 1 << slot, 0x1631, 0x0700 | value2);
+    }
+  } else {
+    this->result_("refused for zone %d: %s", th.zone,
+                  slot < 0 ? "no controller slot" : !this->tx_allowed_ ? "transmit not allowed (switch off)"
+                                                                       : "slot not paired");
+  }
+#else
+  ESP_LOGW(TAG, "zone %d: no controller configured, change ignored", th.zone);
+#endif
+  th.climate->publish_state();  // show the current (unchanged) state again
 }
 
 // Controller (Tydom) messages, layout from mr-sven's X3D-Protocol.md: after the 12-byte header
@@ -307,14 +403,10 @@ void X3DSniffer::decode_controller_(const uint8_t *buf) {
       continue;
     uint8_t value = p[12 + 2 * z], flags = p[13 + 2 * z];
     if ((action & 0x0F) == 0x09 && reg == 0x1631) {
-      this->publish_setpoint_(th, value, "controller write");
+      this->apply_write_1631_(th, value, flags, "Tydom write");
     } else if ((action & 0x0F) == 0x01 && reg == 0x1611 && (ack & (1 << z))) {
       // Read: the slot was filled by the device that answered (its ack bit is set).
-      this->publish_setpoint_(th, value, "read");
-      if (flags != th.last_flags) {
-        th.last_flags = flags;
-        ESP_LOGI(TAG, "zone %d: status 0x%02x", z, flags);
-      }
+      this->apply_read_1611_(th, value, flags, "Tydom read");
     }
   }
 }

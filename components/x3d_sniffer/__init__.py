@@ -4,7 +4,7 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import pins
-from esphome.components import binary_sensor, sensor, spi, switch, text_sensor
+from esphome.components import binary_sensor, climate, sensor, spi, switch, text_sensor
 from esphome.const import (
     CONF_ID,
     DEVICE_CLASS_TEMPERATURE,
@@ -17,11 +17,12 @@ from esphome.const import (
 
 CODEOWNERS = ["@nnccii"]
 DEPENDENCIES = ["spi"]
-AUTO_LOAD = ["sensor", "text_sensor", "binary_sensor", "switch"]
+AUTO_LOAD = ["sensor", "text_sensor", "binary_sensor", "switch", "climate"]
 
 x3d_ns = cg.esphome_ns.namespace("x3d_sniffer")
 X3DSniffer = x3d_ns.class_("X3DSniffer", cg.Component, spi.SPIDevice)
 TransmitSwitch = x3d_ns.class_("TransmitSwitch", switch.Switch)
+X3DClimate = x3d_ns.class_("X3DClimate", climate.Climate)
 
 CONF_IRQ_PIN = "irq_pin"
 CONF_FRAME = "frame"
@@ -36,6 +37,8 @@ CONF_SETPOINT = "setpoint"
 CONF_BATTERY_LOW = "battery_low"
 CONF_BOX_ID = "box_id"
 CONF_RAW_IGNORE = "raw_ignore"
+CONF_CONTROLLER_SLOT = "controller_slot"
+CONF_CLIMATE = "climate"
 CONF_CONTROLLER = "controller"
 CONF_NETWORK = "network"
 CONF_POWER = "power_dbm"
@@ -57,6 +60,10 @@ THERMOSTAT_SCHEMA = cv.Schema(
         cv.Required(CONF_RADIO_ID): radio_id,
         # Slot of this zone in the controller (Tydom) network, used to decode its read/write messages.
         cv.Optional(CONF_ZONE, default=-1): cv.int_range(min=-1, max=15),
+        # Slot of this zone's receiver in our own network (controller mode), once paired.
+        cv.Optional(CONF_CONTROLLER_SLOT, default=-1): cv.int_range(min=-1, max=15),
+        # Thermostat entity: state read from the receiver; changes are written by the controller.
+        cv.Optional(CONF_CLIMATE): climate.climate_schema(X3DClimate),
         cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
             unit_of_measurement=UNIT_CELSIUS,
             accuracy_decimals=2,
@@ -166,7 +173,12 @@ async def to_code(config):
         battery = (
             await binary_sensor.new_binary_sensor(th[CONF_BATTERY_LOW]) if CONF_BATTERY_LOW in th else cg.nullptr
         )
-        cg.add(var.add_thermostat(th[CONF_RADIO_ID], th[CONF_ZONE], temp, setpoint, battery))
+        clim = await climate.new_climate(th[CONF_CLIMATE]) if CONF_CLIMATE in th else cg.nullptr
+        cg.add(
+            var.add_thermostat(
+                th[CONF_RADIO_ID], th[CONF_ZONE], th[CONF_CONTROLLER_SLOT], temp, setpoint, battery, clim
+            )
+        )
     if CONF_CONTROLLER in config:
         ctrl = config[CONF_CONTROLLER]
         cg.add_define("USE_X3D_CONTROLLER")

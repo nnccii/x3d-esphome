@@ -37,9 +37,12 @@ void TransmitSwitch::write_state(bool state) {
 void X3DSniffer::set_transmit_allowed(bool allowed) {
   this->tx_allowed_ = allowed;
   ESP_LOGW(TAG, "transmit %s", allowed ? "ALLOWED" : "disabled");
-  if (!allowed && this->op_ != Op::NONE && !this->op_sent_) {
-    this->op_ = Op::NONE;
-    this->result_("cancelled: transmit disabled");
+  if (!allowed) {
+    this->queue_.clear();
+    if (this->op_ != Op::NONE && !this->op_sent_) {
+      this->op_ = Op::NONE;
+      this->result_("cancelled: transmit disabled");
+    }
   }
 }
 
@@ -69,14 +72,45 @@ uint32_t X3DSniffer::airtime_last_hour_() {
 
 // --- actions --------------------------------------------------------------------------------------------
 
-void X3DSniffer::pair() { this->start_(Op::PAIR_OPEN, 0, 0, 0); }
+static uint16_t slot_mask(int slot) { return (slot >= 0 && slot <= 15) ? (1 << slot) : 0; }
 
-void X3DSniffer::unpair(int slot) { this->start_(Op::UNPAIR, slot, 0xe000, 0); }
+void X3DSniffer::pair() { this->enqueue_(Op::PAIR_OPEN, 0, 0, 0); }
 
-void X3DSniffer::read_register(int slot, uint16_t reg) { this->start_(Op::READ, slot, reg, 0); }
+void X3DSniffer::unpair(int slot) { this->enqueue_(Op::UNPAIR, slot_mask(slot), 0xe000, 0); }
+
+void X3DSniffer::read_register(int slot, uint16_t reg) { this->enqueue_(Op::READ, slot_mask(slot), reg, 0); }
 
 void X3DSniffer::write_register(int slot, uint16_t reg, uint16_t value) {
-  this->start_(Op::WRITE, slot, reg, value);
+  this->enqueue_(Op::WRITE, slot_mask(slot), reg, value);
+}
+
+void X3DSniffer::set_zone_on(int slot, bool on) {
+  this->enqueue_(Op::WRITE, slot_mask(slot), 0x1631, on ? 0x00ff : 0x01ff);
+}
+
+void X3DSniffer::poll() {
+  uint16_t target = 0;
+  for (auto &th : this->thermostats_)
+    if (th.controller_slot >= 0)
+      target |= 1 << th.controller_slot;
+  target &= this->state_.paired;
+  if (target == 0) {
+    this->result_("poll: no paired zone");
+    return;
+  }
+  this->enqueue_(Op::READ, target, 0x1611, 0);
+}
+
+void X3DSniffer::enqueue_(Op op, uint16_t target, uint16_t reg, uint16_t value) {
+  if (!this->tx_allowed_) {
+    this->result_("refused: transmit not allowed (switch off)");
+    return;
+  }
+  if (this->queue_.size() >= 8) {
+    this->result_("refused: too many pending operations");
+    return;
+  }
+  this->queue_.push_back({op, target, reg, value});
 }
 
 void X3DSniffer::write_setpoint(int slot, float temperature) {
@@ -86,7 +120,7 @@ void X3DSniffer::write_setpoint(int slot, float temperature) {
     return;
   }
   // Same value as the Tydom: setpoint x 2, then 0x07 (meaning unknown, always 07 when the Tydom writes).
-  this->start_(Op::WRITE, slot, 0x1631, 0x0700 | value2);
+  this->enqueue_(Op::WRITE, slot_mask(slot), 0x1631, 0x0700 | value2);
 }
 
 void X3DSniffer::forget(int slot) {
@@ -97,7 +131,8 @@ void X3DSniffer::forget(int slot) {
   this->result_("slot %d forgotten locally (paired mask %04x)", slot, this->state_.paired);
 }
 
-bool X3DSniffer::start_(Op op, uint8_t slot, uint16_t reg, uint16_t value) {
+bool X3DSniffer::start_(Op op, uint16_t target, uint16_t reg, uint16_t value) {
+  uint8_t slot = target ? __builtin_ctz(target) : 0;
   if (!this->tx_allowed_) {
     this->result_("refused: transmit not allowed (switch off)");
     return false;
@@ -111,8 +146,8 @@ bool X3DSniffer::start_(Op op, uint8_t slot, uint16_t reg, uint16_t value) {
     return false;
   }
   if (op != Op::PAIR_OPEN && op != Op::PAIR_CONFIRM) {
-    if (slot > 15 || !(this->state_.paired & (1 << slot))) {
-      this->result_("refused: slot %d is not paired (paired mask %04x)", slot, this->state_.paired);
+    if (target == 0 || (target & this->state_.paired) != target) {
+      this->result_("refused: target %04x is not paired (paired mask %04x)", target, this->state_.paired);
       return false;
     }
   }
@@ -123,6 +158,8 @@ bool X3DSniffer::start_(Op op, uint8_t slot, uint16_t reg, uint16_t value) {
     }
     slot = __builtin_ctz(~(uint32_t) this->state_.paired);  // first free slot
   }
+  if (op == Op::PAIR_CONFIRM)
+    slot = target;  // for the confirmation, "target" carries the slot number
 
   uint8_t payload[48];
   uint8_t n;
@@ -135,13 +172,13 @@ bool X3DSniffer::start_(Op op, uint8_t slot, uint16_t reg, uint16_t value) {
       n = frame::pair_payload(payload, transfer, slot, value, frame::PAIR_CONFIRM);
       break;
     case Op::READ:
-      n = frame::register_payload(payload, transfer, 1 << slot, frame::ACTION_READ, reg, 0);
+      n = frame::register_payload(payload, transfer, target, frame::ACTION_READ, reg, 0);
       break;
     case Op::WRITE:
-      n = frame::register_payload(payload, transfer, 1 << slot, frame::ACTION_WRITE, reg, value);
+      n = frame::register_payload(payload, transfer, target, frame::ACTION_WRITE, reg, value);
       break;
     case Op::UNPAIR:
-      n = frame::register_payload(payload, transfer, 1 << slot, frame::ACTION_RESET, reg, 0);
+      n = frame::register_payload(payload, transfer, target, frame::ACTION_RESET, reg, 0);
       break;
     default:
       return false;
@@ -171,6 +208,7 @@ bool X3DSniffer::start_(Op op, uint8_t slot, uint16_t reg, uint16_t value) {
   this->op_ = op;
   this->op_sent_ = false;
   this->op_slot_ = slot;
+  this->op_target_ = (op == Op::PAIR_OPEN || op == Op::PAIR_CONFIRM) ? (1 << slot) : target;
   this->op_reg_ = reg;
   this->op_value_ = value;
   this->op_queued_ms_ = millis();
@@ -189,12 +227,21 @@ void X3DSniffer::controller_setup_() {
 }
 
 void X3DSniffer::controller_loop_() {
+  if (this->op_ == Op::NONE && !this->queue_.empty()) {
+    Request r = this->queue_.front();
+    this->queue_.erase(this->queue_.begin());
+    if (!this->start_(r.op, r.target, r.reg, r.value))
+      for (auto &th : this->thermostats_)  // show the unchanged state again
+        if (th.climate != nullptr)
+          th.climate->publish_state();
+  }
   if (this->op_ == Op::NONE)
     return;
   uint32_t now = millis();
   if (!this->op_sent_) {
     if (!this->tx_allowed_) {
       this->op_ = Op::NONE;
+      this->queue_.clear();
       this->result_("cancelled: transmit disabled");
     } else if (now - this->last_rx_ms_ > QUIET_BEFORE_TX_MS && !this->irq_pin_->digital_read()) {
       this->transmit_copies_();
@@ -298,7 +345,7 @@ void X3DSniffer::finish_() {
       uint16_t token = frame::get_le16(&a[frame::P_PAIR_TOKEN]);
       if ((transfer_ack & bit) && token != 0) {
         ESP_LOGI(TAG, "pairing: receiver answered in slot %d, token %04x, confirming", this->op_slot_, token);
-        if (!this->start_(Op::PAIR_CONFIRM, this->op_slot_, 0, token))
+        if (!this->start_(Op::PAIR_CONFIRM, this->op_slot_, 0, token))  // target = slot number here
           this->result_("pairing failed: could not send the confirmation");
       } else {
         this->result_("pairing failed: no receiver in pairing mode answered (press its button 3 s first)");
@@ -326,14 +373,36 @@ void X3DSniffer::finish_() {
     case Op::READ:
     case Op::WRITE: {
       int slots = (a[frame::P_ACTION] >> 4) + 1;
-      uint16_t value = this->op_slot_ < slots ? frame::get_le16(&a[frame::P_DATA + 2 * this->op_slot_]) : 0;
-      bool answered = (target_ack & bit) || (transfer_ack & bit);
+      char text[160];
+      int n = 0;
+      for (int slot = 0; slot < slots && slot < 16; slot++) {
+        uint16_t b = 1 << slot;
+        if (!(this->op_target_ & b))
+          continue;
+        uint16_t value = frame::get_le16(&a[frame::P_DATA + 2 * slot]);
+        bool answered = (target_ack & b) || (transfer_ack & b);
+        if (op == Op::READ)
+          n += snprintf(&text[n], sizeof(text) - n, " slot %d: %s %02x %02x;", slot, answered ? "" : "NO answer",
+                        value & 0xff, value >> 8);
+        else
+          n += snprintf(&text[n], sizeof(text) - n, " slot %d %s;", slot, answered ? "acknowledged" : "NO answer");
+        if (n >= (int) sizeof(text))
+          n = sizeof(text) - 1;
+        if (!answered)
+          continue;
+        for (auto &th : this->thermostats_) {
+          if (th.controller_slot != slot)
+            continue;
+          if (op == Op::READ && this->op_reg_ == 0x1611)
+            this->apply_read_1611_(th, value & 0xff, value >> 8, "our read");
+          else if (op == Op::WRITE && this->op_reg_ == 0x1631)
+            this->apply_write_1631_(th, this->op_value_ & 0xff, this->op_value_ >> 8, "our write");
+        }
+      }
       if (op == Op::READ)
-        this->result_("read %04x slot %d: %s %02x %02x", this->op_reg_, this->op_slot_,
-                      answered ? "answer" : "NO answer", value & 0xff, value >> 8);
+        this->result_("read %04x:%s", this->op_reg_, text);
       else
-        this->result_("write %04x slot %d = %02x %02x: %s", this->op_reg_, this->op_slot_, this->op_value_ & 0xff,
-                      this->op_value_ >> 8, answered ? "acknowledged" : "NO answer");
+        this->result_("write %04x = %02x %02x:%s", this->op_reg_, this->op_value_ & 0xff, this->op_value_ >> 8, text);
       break;
     }
     default:

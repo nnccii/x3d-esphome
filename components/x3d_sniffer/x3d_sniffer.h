@@ -7,6 +7,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/climate/climate.h"
 #include "esphome/core/defines.h"
 #ifdef USE_X3D_CONTROLLER
 #include "esphome/components/switch/switch.h"
@@ -18,6 +19,23 @@ namespace esphome {
 namespace x3d_sniffer {
 
 class X3DSniffer;
+
+// One heating zone as a Home Assistant thermostat: state from the receiver (setpoint, on / off) and the
+// thermostat (room temperature). Changes from Home Assistant are written to the receiver by our controller
+// and shown only once acknowledged.
+class X3DClimate : public climate::Climate {
+ public:
+  void set_parent(X3DSniffer *parent, size_t index) {
+    this->parent_ = parent;
+    this->index_ = index;
+  }
+  climate::ClimateTraits traits() override;
+
+ protected:
+  void control(const climate::ClimateCall &call) override;
+  X3DSniffer *parent_{nullptr};
+  size_t index_{0};
+};
 
 #ifdef USE_X3D_CONTROLLER
 // "Transmit allowed" switch: the controller never transmits while it is off. Restored OFF at boot.
@@ -47,10 +65,22 @@ class X3DSniffer : public Component,
   void set_bad_sensor(sensor::Sensor *s) { this->bad_sensor_ = s; }
   void set_box_id(uint32_t id) { this->box_id_ = id; }
   void add_raw_ignore(uint32_t radio_id) { this->raw_ignore_.push_back(radio_id); }
-  void add_thermostat(uint32_t radio_id, int zone, sensor::Sensor *temperature, sensor::Sensor *setpoint,
-                      binary_sensor::BinarySensor *battery_low) {
-    this->thermostats_.push_back({radio_id, zone, temperature, setpoint, battery_low});
+  void add_thermostat(uint32_t radio_id, int zone, int controller_slot, sensor::Sensor *temperature,
+                      sensor::Sensor *setpoint, binary_sensor::BinarySensor *battery_low, X3DClimate *climate) {
+    Thermostat th;
+    th.radio_id = radio_id;
+    th.zone = zone;
+    th.controller_slot = controller_slot;
+    th.temperature = temperature;
+    th.setpoint = setpoint;
+    th.battery_low = battery_low;
+    th.climate = climate;
+    if (climate != nullptr)
+      climate->set_parent(this, this->thermostats_.size());
+    this->thermostats_.push_back(th);
   }
+  // Called by X3DClimate::control().
+  void climate_control(size_t index, const climate::ClimateCall &call);
 
 #ifdef USE_X3D_CONTROLLER
   // Controller mode (transmits). Everything below is only compiled when "controller:" is configured.
@@ -70,16 +100,20 @@ class X3DSniffer : public Component,
   void read_register(int slot, uint16_t reg);          // e.g. 0x1611 (setpoint + status)
   void write_register(int slot, uint16_t reg, uint16_t value);
   void write_setpoint(int slot, float temperature);   // register 16 31, as the Tydom writes it
+  void set_zone_on(int slot, bool on);                 // 16 31 = ff 00 (on) / ff 01 (off), as the Tydom
+  void poll();                                         // one read of 16 11 for every zone with a slot
   void forget(int slot);                               // drop a slot locally, without transmitting
 #endif
 
  protected:
   struct Thermostat {
     uint32_t radio_id;
-    int zone;
-    sensor::Sensor *temperature;
-    sensor::Sensor *setpoint;
-    binary_sensor::BinarySensor *battery_low;
+    int zone;                 // slot in the Tydom network (decoding of its reads / writes)
+    int controller_slot{-1};  // slot in our own network (controller)
+    sensor::Sensor *temperature{nullptr};
+    sensor::Sensor *setpoint{nullptr};
+    binary_sensor::BinarySensor *battery_low{nullptr};
+    X3DClimate *climate{nullptr};
     int last_setpoint2{-1};    // last published setpoint x 2
     int last_flags{-1};        // last status byte of register 16 11
     int last_battery_low{-1};  // last published battery state
@@ -97,6 +131,11 @@ class X3DSniffer : public Component,
   void decode_thermostat_(const uint8_t *buf);
   void decode_controller_(const uint8_t *buf);
   void publish_setpoint_(Thermostat &th, uint8_t value2, const char *source);
+  // Receiver state seen in a read of 16 11 (setpoint x 2 or 0xf5, status flags) or a write of 16 31
+  // (setpoint x 2 + 07, ff 01 = off, ff 00 = on).
+  void apply_read_1611_(Thermostat &th, uint8_t b0, uint8_t b1, const char *source);
+  void apply_write_1631_(Thermostat &th, uint8_t b0, uint8_t b1, const char *source);
+  void publish_climate_(Thermostat &th, int off, int setpoint2, const char *source);
   void publish_counters_();
 
   GPIOPin *irq_pin_{nullptr};
@@ -130,7 +169,15 @@ class X3DSniffer : public Component,
 
   void controller_setup_();
   void controller_loop_();
-  bool start_(Op op, uint8_t slot, uint16_t reg, uint16_t value);
+  struct Request {
+    Op op;
+    uint16_t target;
+    uint16_t reg;
+    uint16_t value;
+  };
+  bool start_(Op op, uint16_t target, uint16_t reg, uint16_t value);
+  void enqueue_(Op op, uint16_t target, uint16_t reg, uint16_t value);
+  std::vector<Request> queue_;
   uint8_t build_frame_(uint8_t *frame, uint8_t msg_type, uint8_t status0, const uint8_t *payload, uint8_t len);
   bool transmit_copies_();
   bool send_packet_(const uint8_t *frame, uint8_t len);
@@ -152,7 +199,8 @@ class X3DSniffer : public Component,
 
   Op op_{Op::NONE};
   bool op_sent_{false};
-  uint8_t op_slot_{0};
+  uint8_t op_slot_{0};       // pairing / single target slot
+  uint16_t op_target_{0};    // target mask
   uint16_t op_reg_{0};
   uint16_t op_value_{0};
   uint32_t op_queued_ms_{0};

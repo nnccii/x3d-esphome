@@ -74,9 +74,24 @@ x3d_sniffer:
       name: "Controller result"  # text sensor with the outcome of the last operation
 ```
 
+A thermostat can also get a Home Assistant **climate** entity (off / heat, setpoint, room temperature):
+
+```yaml
+  thermostats:
+    - radio_id: "a1b2c3"
+      zone: 5              # slot in the Tydom network (to follow its reads and writes)
+      controller_slot: 0   # slot in our network, once paired with pair()
+      climate:
+        name: "Living room heating"
+```
+
+Its state comes from the receiver (Tydom reads, thermostat and Tydom writes, our own reads); a change from
+Home Assistant is written to the receiver (`16 31`: `<setpoint ×2> 07`, `ff 01` off, `ff 00` on) and shown once
+acknowledged. It is refused while transmitting is not allowed.
+
 Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
 `pair()`, `unpair(slot)`, `forget(slot)`, `read_register(slot, reg)`, `write_register(slot, reg, value)`,
-`write_setpoint(slot, temperature)`.
+`write_setpoint(slot, temperature)`, `set_zone_on(slot, on)`, `poll()` (one read of `16 11` for all zones).
 
 - Frames are built exactly like the ones of a Tydom Home (unit-tested byte for byte against captured frames,
   anti-replay counter included). The counter and the paired slots are kept in flash.
