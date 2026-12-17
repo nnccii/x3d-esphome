@@ -1,5 +1,5 @@
 # Example: listen to a Delta Dore Tydom X3D heating installation with a Seeed XIAO ESP32-C3 + RFM69HW (868 MHz).
-# LISTEN ONLY: the component never transmits.
+# LISTEN ONLY as long as there is no "controller:" section (see the commented example at the end).
 esphome:
   name: x3d-listener
   friendly_name: X3D listener
@@ -66,3 +66,29 @@ x3d_sniffer:
       temperature: { name: "Bedroom temperature" }
       setpoint: { name: "Bedroom setpoint" }
       battery_low: { name: "Bedroom thermostat battery low" }
+
+  # Optional, experimental: transmit (pair receivers in network 4, read / write their registers).
+  # controller:
+  #   radio_id: "a1b2c4"
+  #   network: 4
+  #   power_dbm: 9
+  #   max_airtime_per_hour: 3s
+  #   transmit_allowed:
+  #     name: "Transmit allowed"
+  #   result:
+  #     name: "Controller result"
+
+# With a controller, expose its actions to Home Assistant (add "id: x3d" under x3d_sniffer):
+# api:
+#   actions:
+#     - action: x3d_pair
+#       then:
+#         - lambda: id(x3d).pair();
+#     - action: x3d_read
+#       variables: { slot: int, register_hex: string }
+#       then:
+#         - lambda: id(x3d).read_register(slot, strtoul(register_hex.c_str(), nullptr, 16));
+#     - action: x3d_set_setpoint
+#       variables: { slot: int, temperature: float }
+#       then:
+#         - lambda: id(x3d).write_setpoint(slot, temperature);

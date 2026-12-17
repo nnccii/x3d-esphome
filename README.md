@@ -9,7 +9,11 @@ heating installations) with an RFM69 module, and exposes the room thermostats to
   (decoded from the Tydom periodic reads, so it is known right after boot);
 - **battery low** flag of every thermostat.
 
-It is **listen only**: the radio is never switched to transmit mode, so it cannot disturb the installation.
+By default it is **listen only**: without a `controller:` section the transmit code is not even compiled, so it
+cannot disturb the installation.
+
+An optional, **experimental** controller mode can pair RF receivers in a network of its own and read / write their
+registers like a Tydom does (see [Controller mode](#controller-mode-experimental)).
 
 The protocol knowledge and the radio settings come from the excellent work of
 [mr-sven/x3d-rfm-esp32](https://github.com/mr-sven/x3d-rfm-esp32) (X3D protocol analysis, raw monitor,
@@ -53,6 +57,40 @@ See [`example.yaml`](example.yaml).
    `16 31` with a single bit set in the target field: the bit number is the zone.
 4. Add the thermostats, `box_id` and `raw_ignore` and flash again.
 
+## Controller mode (experimental)
+
+```yaml
+x3d_sniffer:
+  id: x3d
+  # ...
+  controller:
+    radio_id: "a1b2c4"       # our own device id, must differ from every X3D device around
+    network: 4               # 1-15; network 0 is the one used by a Tydom Home and is refused
+    power_dbm: 9             # -2..+13 dBm (RFM69HW PA1+PA2, never the +20 dBm mode)
+    max_airtime_per_hour: 3s # 868.7-869.2 MHz allows a 0.1 % duty cycle (3.6 s/h)
+    transmit_allowed:
+      name: "Transmit allowed"   # switch, always OFF after boot: nothing is sent while it is off
+    result:
+      name: "Controller result"  # text sensor with the outcome of the last operation
+```
+
+Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
+`pair()`, `unpair(slot)`, `forget(slot)`, `read_register(slot, reg)`, `write_register(slot, reg, value)`,
+`write_setpoint(slot, temperature)`.
+
+- Frames are built exactly like the ones of a Tydom Home (unit-tested byte for byte against captured frames,
+  anti-replay counter included). The counter and the paired slots are kept in flash.
+- Pairing (as captured from a Tydom Home with an RF 4890): put the receiver in pairing mode (button 3 s), call
+  `pair()`. The controller opens pairing (message type `02`, header `85 98 00`, target `ff1f`, first free slot,
+  state `e0`), the receiver answers with a token, the controller sends it back with state `e5`.
+- Unpairing sends a reset (action `00`, register `e0 00`) to the slot.
+- Each message is sent 5 times (pass counter 4 to 0) and answers are collected for 2 to 6 s.
+- Safety: one operation at a time, listen before talk (no transmission within 400 ms of a received frame),
+  transmit time accounted per rolling hour, refused when the switch is off.
+
+Use at your own risk: a receiver keeps several associations (thermostat, Tydom, ...), but nothing guarantees that
+every receiver model accepts a second controller. Test on a receiver you can reset (RF 4890: button 20 s).
+
 ## What has been observed (Tydom Home firmware 03.27.34, Tybox 5101 thermostats, RF 4890 receivers)
 
 - Every thermostat broadcasts its room temperature every **5 minutes**, in the message header
@@ -64,6 +102,12 @@ See [`example.yaml`](example.yaml).
   all at the same second, and can be up to ~25 minutes old.
 - A setpoint change from the app or API is written by the Tydom (`16 31`) ~45 ms after the request.
   The data is `<setpoint ×2> 07`.
+- Unpairing / pairing from the Tydom app (captured): reset of the slot (action `00`, register `e0 00`), then
+  pairing as described in [Controller mode](#controller-mode-experimental); the Tydom keeps pairing open on the
+  next free slot for ~15 s, then reads `16 01` of the new receiver (answer `01 01`). The thermostat association is
+  not affected. The network byte is `0x80 | network`: the Tydom Home uses network 0.
+- The anti-replay counter of every device (Tydom, thermostats) increases by one per message, as decoded with
+  the algorithm of x3d-lib-2.
 - On the thermostat, the first button press only wakes it up (it reads `16 01`, `16 41`, `16 11` of its receiver);
   the new setpoint (`16 31`) is sent after ~2 s without any press.
 

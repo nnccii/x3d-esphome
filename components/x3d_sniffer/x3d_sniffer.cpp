@@ -1,8 +1,8 @@
 #include "x3d_sniffer.h"
 #include "esphome/core/log.h"
 
-// Listen-only. The RFM69 is never switched to transmit mode: only 0x04 (standby) and 0x10 (receive)
-// are ever written to RegOpMode.
+// Receiver. Without "controller:" in the configuration this file is listen-only: only 0x04 (standby) and
+// 0x10 (receive) are ever written to RegOpMode. Transmission lives in x3d_controller.cpp (USE_X3D_CONTROLLER).
 
 namespace esphome {
 namespace x3d_sniffer {
@@ -101,6 +101,11 @@ bool X3DSniffer::init_radio_() {
   this->write_reg_(REG_FIFOTHRESH, 0x8F);
   this->write_reg_(REG_TESTLNA, 0x2D);   // high sensitivity
   this->write_reg_(REG_TESTDAGC, 0x30);  // improved DAGC
+#ifdef USE_X3D_CONTROLLER
+  this->write_reg_(REG_OCP, 0x1A);   // over-current protection on (95 mA)
+  this->write_reg_(0x5A, 0x55);      // RegTestPa1: normal mode (no +20 dBm boost)
+  this->write_reg_(0x5C, 0x70);      // RegTestPa2: normal mode
+#endif
   this->write_reg_(REG_OPMODE, MODE_RX);
 
   ESP_LOGI(TAG, "RFM69 OK (RegVersion 0x24), listening on 868.95 MHz (FRF 0x%06X)", (unsigned) frf);
@@ -117,6 +122,9 @@ void X3DSniffer::setup() {
   // Mesh replies follow each other every ~18 ms and the FIFO holds a single packet: poll DIO0 continuously.
   this->high_freq_.start();
   this->last_check_ = millis();
+#ifdef USE_X3D_CONTROLLER
+  this->controller_setup_();
+#endif
 }
 
 void X3DSniffer::read_frame_() {
@@ -147,6 +155,7 @@ void X3DSniffer::read_frame_() {
     snprintf(&hex[i * 2], 3, "%02x", buf[i]);
   hex[shown * 2] = 0;
 
+  this->last_rx_ms_ = millis();
   if (!valid) {
     this->frames_bad_++;
     ESP_LOGD(TAG, "bad CRC rssi=%d.%d %s", rssi10 / 10, abs(rssi10 % 10), hex);
@@ -160,6 +169,10 @@ void X3DSniffer::read_frame_() {
   // (sensors are only published on change).
   if (dev == this->box_id_)
     this->decode_controller_(buf);
+#ifdef USE_X3D_CONTROLLER
+  if (dev == this->ctrl_id_ && this->op_ != Op::NONE && this->op_sent_)
+    this->merge_answer_(buf);
+#endif
 
   // For logging and thermostat messages, only the first copy matters.
   uint32_t now = millis();
@@ -324,6 +337,9 @@ void X3DSniffer::loop() {
   }
   if (this->irq_pin_->digital_read())
     this->read_frame_();
+#ifdef USE_X3D_CONTROLLER
+  this->controller_loop_();
+#endif
 
   if (now - this->last_check_ > 60000) {
     this->last_check_ = now;
@@ -341,7 +357,12 @@ void X3DSniffer::loop() {
 }
 
 void X3DSniffer::dump_config() {
+#ifdef USE_X3D_CONTROLLER
+  ESP_LOGCONFIG(TAG, "X3D sniffer (RFM69) + controller %06x, network %d, max %d dBm, max %u ms/h on air",
+                (unsigned) this->ctrl_id_, this->ctrl_network_, this->ctrl_power_dbm_, (unsigned) this->max_airtime_ms_);
+#else
   ESP_LOGCONFIG(TAG, "X3D sniffer (RFM69, listen only)");
+#endif
   LOG_PIN("  CS: ", this->cs_);
   LOG_PIN("  IRQ (DIO0): ", this->irq_pin_);
   ESP_LOGCONFIG(TAG, "  RegVersion: 0x%02X, radio %s", this->version_, this->radio_ok_ ? "OK" : "not found");
