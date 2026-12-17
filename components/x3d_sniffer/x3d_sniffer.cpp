@@ -274,7 +274,18 @@ void X3DSniffer::decode_controller_(const uint8_t *buf) {
     int n = 0;
     for (int i = 0; i < slots && i < 16; i++)
       n += snprintf(&line[n], sizeof(line) - n, "%02x%02x ", p[12 + 2 * i], p[13 + 2 * i]);
-    ESP_LOGD(TAG, "controller: read %04x, answers per slot: %s", reg, line);
+    bool routine = reg == 0x1611 || reg == 0x1641 || reg == 0x1511;
+    if (routine) {
+      ESP_LOGD(TAG, "controller: read %04x, answers per slot: %s", reg, line);
+    } else {
+      // Unusual read (e.g. triggered from the app): keep the complete answers in the text sensor too.
+      ESP_LOGI(TAG, "controller: read %04x, target %04x, answers per slot: %s", reg, target, line);
+      if (this->frame_sensor_ != nullptr) {
+        char out[200];
+        snprintf(out, sizeof(out), "answers|read %04x|target %04x|%s", reg, target, line);
+        this->frame_sensor_->publish_state(out);
+      }
+    }
   }
 
   for (auto &th : this->thermostats_) {
