@@ -233,11 +233,11 @@ void X3DSniffer::controller_setup_() {
 }
 
 void X3DSniffer::controller_loop_() {
-  // Automatic poll: first one 60 s after boot, then every poll_interval (only when transmitting is allowed and
+  // Automatic poll: first one 15 s after boot (the climate state is unknown until then), then every poll_interval (only when transmitting is allowed and
   // some zone with a controller slot is paired).
   if (this->poll_interval_ms_ > 0 && this->tx_allowed_ && this->queue_.empty() && this->op_ == Op::NONE) {
     uint32_t now = millis();
-    bool due = this->last_poll_ms_ == 0 ? now > 60000 : now - this->last_poll_ms_ >= this->poll_interval_ms_;
+    bool due = this->last_poll_ms_ == 0 ? now > 15000 : now - this->last_poll_ms_ >= this->poll_interval_ms_;
     if (due) {
       this->last_poll_ms_ = now;
       uint16_t target = 0;
