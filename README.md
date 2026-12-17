@@ -1,0 +1,68 @@
+# x3d-esphome
+
+ESPHome external component that **listens** to the Delta Dore **X3D** radio protocol (868.95 MHz, used by Tydom
+heating installations) with an RFM69 module, and exposes the room thermostats to Home Assistant:
+
+- **room temperature** of every thermostat, every 5 minutes, 1/100 °C resolution
+  (a Tydom box only publishes it to its API every 20 minutes);
+- **setpoint** of every zone, whether it is changed on the thermostat, in the Tydom app or through the Tydom API
+  (decoded from the Tydom periodic reads, so it is known right after boot);
+- **battery low** flag of every thermostat.
+
+It is **listen only**: the radio is never switched to transmit mode, so it cannot disturb the installation.
+
+The protocol knowledge and the radio settings come from the excellent work of
+[mr-sven/x3d-rfm-esp32](https://github.com/mr-sven/x3d-rfm-esp32) (X3D protocol analysis, raw monitor,
+controller). This component is a small ESPHome port of the receiving part, plus decoding of what a Tydom
+installation sends.
+
+## Hardware
+
+- Seeed **XIAO ESP32-C3** (any ESP32 should work, adapt the pins)
+- HopeRF **RFM69HW** or RFM69W, **868 MHz** version (SX1231)
+- 10 µF + 100 nF between 3V3 and GND close to the module
+- Antenna: a 8.2 cm straight wire (quarter wave) on the ANA pad
+
+| RFM69 | XIAO ESP32-C3 | GPIO |
+|-------|---------------|------|
+| NSS   | D2            | 4    |
+| DIO0  | D3            | 5    |
+| SCK   | D8            | 8    |
+| MISO  | D7            | 20   |
+| MOSI  | D10           | 10   |
+| 3.3V  | 3V3           |      |
+| GND   | GND           |      |
+| RESET | not connected (internal pull-down) | |
+
+**Do not wire MISO to D9 (GPIO9).** GPIO9 is a boot strapping pin of the ESP32-C3: while the ESP32 boots,
+NSS is not driven, the RFM69 may consider itself selected and pull MISO low, and the ESP32-C3 then stays in
+download mode (flashing works, but the firmware never starts).
+
+## Usage
+
+See [`example.yaml`](example.yaml).
+
+1. Flash it with only `chip`, `frame` and `frames_ok` configured. The `chip` sensor must report RegVersion `0x24`.
+2. Identify the devices from the logs or the `frame` text sensor:
+   - thermostats send their room temperature every 5 minutes (33-byte frames, header payload `x5 98 08 00`);
+     compare the decoded value with the Tydom app to know which room it is;
+   - the Tydom box is the device that sends a frame every ~10 seconds (reads of registers `16 11` and `16 41`).
+3. Find the `zone` (slot) of each thermostat: change a setpoint from the Tydom app; the Tydom writes register
+   `16 31` with a single bit set in the target field: the bit number is the zone.
+4. Add the thermostats, `box_id` and `raw_ignore` and flash again.
+
+## What has been observed (Tydom Home, firmware 03.27.34)
+
+- Every thermostat broadcasts its room temperature every **5 minutes**, in the message header
+  (`05 98 08 00 <temp LE, 1/100 °C>`). The header flag `0x10` (`15 98`) means battery low.
+- The Tydom reads registers `16 11` (setpoint ×2 + status) and `16 41` of all zones every ~10 s
+  (target = all zones, every thermostat answers in its slot).
+- A setpoint change from the app or API is written by the Tydom (`16 31`) ~45 ms after the request.
+  The data is `<setpoint ×2> 07`.
+- On the thermostat, the first button press only wakes it up (it reads `16 01`, `16 41`, `16 11` of its receiver);
+  the new setpoint (`16 31`) is sent after ~2 s without any press.
+
+## License
+
+Apache License 2.0, like [mr-sven/x3d-rfm-esp32](https://github.com/mr-sven/x3d-rfm-esp32) from which the radio
+settings are derived.

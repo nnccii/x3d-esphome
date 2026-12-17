@@ -1,0 +1,67 @@
+# Example: listen to a Delta Dore Tydom X3D heating installation with a Seeed XIAO ESP32-C3 + RFM69HW (868 MHz).
+# LISTEN ONLY: the component never transmits.
+esphome:
+  name: x3d-listener
+  friendly_name: X3D listener
+
+esp32:
+  board: seeed_xiao_esp32c3
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG  # DEBUG shows controller reads and frames of ignored devices
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+external_components:
+  - source: github://nnccii/x3d-esphome
+    components: [x3d_sniffer]
+
+spi:
+  clk_pin:
+    number: GPIO8   # D8
+    ignore_strapping_warning: true
+  miso_pin: GPIO20  # D7 (do not use GPIO9/D9: strapping pin, see README)
+  mosi_pin: GPIO10  # D10
+
+x3d_sniffer:
+  cs_pin: GPIO4   # D2 -> RFM69 NSS
+  irq_pin: GPIO5  # D3 -> RFM69 DIO0
+  chip:
+    name: "Radio chip"
+  frames_ok:
+    name: "Valid frames"
+  frames_bad:
+    name: "Bad CRC frames"
+  # Raw text of the last frame (first copy only, ignored devices excluded): handy to identify devices.
+  frame:
+    name: "Last frame"
+  # Device id of the Tydom box, as the 3 bytes appear in its frames (bytes 5-7). Its reads and writes are
+  # decoded (setpoint of every zone); its raw frames are frequent, so keep them out of the text sensor.
+  box_id: "aabbcc"
+  raw_ignore:
+    - "aabbcc"
+  thermostats:
+    # radio_id: id of the thermostat, as in its frames. zone: its slot in the Tydom network (bit number
+    # in the target field when the Tydom writes register 16 31 for this room).
+    - radio_id: "a1b2c3"
+      zone: 0
+      temperature: { name: "Kitchen temperature" }
+      setpoint: { name: "Kitchen setpoint" }
+      battery_low: { name: "Kitchen thermostat battery low" }
+    - radio_id: "d4e5f6"
+      zone: 1
+      temperature: { name: "Bedroom temperature" }
+      setpoint: { name: "Bedroom setpoint" }
+      battery_low: { name: "Bedroom thermostat battery low" }
