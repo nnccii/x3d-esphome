@@ -58,7 +58,10 @@ See [`example.yaml`](example.yaml).
 - Every thermostat broadcasts its room temperature every **5 minutes**, in the message header
   (`05 98 08 00 <temp LE, 1/100 °C>`). The header flag `0x10` (`15 98`) means battery low.
 - The Tydom reads registers `16 11` (setpoint ×2 + status) and `16 41` of all zones every ~10 s
-  (target = all zones, every thermostat answers in its slot).
+  (target = all zones). The **receivers** answer, each in its slot, not the battery powered thermostats.
+- Every 20 minutes the Tydom reads register `15 11` (room temperature) of all receivers, which keep the last value
+  broadcast by their thermostat: this is why the Tydom API temperatures are updated only every 20 minutes,
+  all at the same second, and can be up to ~25 minutes old.
 - A setpoint change from the app or API is written by the Tydom (`16 31`) ~45 ms after the request.
   The data is `<setpoint ×2> 07`.
 - On the thermostat, the first button press only wakes it up (it reads `16 01`, `16 41`, `16 11` of its receiver);
