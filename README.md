@@ -1,7 +1,8 @@
 # x3d-esphome
 
-ESPHome external component that **listens** to the Delta Dore **X3D** radio protocol (868.95 MHz, used by Tydom
-heating installations) with an RFM69 module, and exposes the room thermostats to Home Assistant:
+ESPHome external component for the Delta Dore **X3D** radio protocol (868.95 MHz, used by Tydom heating
+installations) with an RFM69 module. It **listens** to the installation and exposes the room thermostats to
+Home Assistant, and can optionally **control** the heating receivers (see [Controller mode](#controller-mode-experimental)):
 
 - **room temperature** of every thermostat, every 5 minutes, 1/100 °C resolution
   (a Tydom box only publishes it to its API every 20 minutes);
