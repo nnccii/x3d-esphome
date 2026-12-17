@@ -38,7 +38,7 @@ class X3DClimate : public climate::Climate {
 };
 
 #ifdef USE_X3D_CONTROLLER
-// "Transmit allowed" switch: the controller never transmits while it is off. Restored OFF at boot.
+// "Transmit allowed" switch: the controller never transmits while it is off. State at boot: restore mode.
 class TransmitSwitch : public switch_::Switch {
  public:
   void set_parent(X3DSniffer *parent) { this->parent_ = parent; }

@@ -98,7 +98,7 @@ CONTROLLER_SCHEMA = cv.Schema(
             TransmitSwitch,
             icon="mdi:radio-tower",
             entity_category=ENTITY_CATEGORY_CONFIG,
-            default_restore_mode="ALWAYS_OFF",
+            default_restore_mode="RESTORE_DEFAULT_OFF",
         ),
         cv.Optional(CONF_RESULT): text_sensor.text_sensor_schema(icon="mdi:message-reply-text"),
     }

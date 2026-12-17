@@ -2,7 +2,8 @@
 // a Tydom Home does it. Only compiled when "controller:" is configured.
 //
 // Safety rules enforced here (not configurable beyond the validated YAML limits):
-//  - nothing is ever transmitted while the "transmit allowed" switch is off (restored OFF at boot);
+//  - nothing is ever transmitted while the "transmit allowed" switch is off (its restore mode decides the state
+//    at boot: RESTORE_DEFAULT_OFF by default);
 //  - output power capped (PA1+PA2, +13 dBm maximum, +9 dBm by default), never the high-power mode;
 //  - transmit time limited per rolling hour (3 s by default, i.e. 0.083 % duty cycle);
 //  - listen before talk: no transmission within 400 ms of a received frame;
@@ -219,9 +220,10 @@ void X3DSniffer::controller_setup_() {
   this->pref_ = global_preferences->make_preference<SavedState>(fnv1_hash("x3d_controller") ^ this->ctrl_id_);
   if (!this->pref_.load(&this->state_))
     this->state_ = {0, 0, 0};
+  // "Transmit allowed" follows the switch restore mode (RESTORE_DEFAULT_OFF unless configured otherwise).
   this->tx_allowed_ = false;
   if (this->tx_switch_ != nullptr)
-    this->tx_switch_->publish_state(false);
+    this->tx_switch_->restore(false);
   ESP_LOGI(TAG, "controller %06x, network %d, anti-replay counter %u, paired mask %04x", (unsigned) this->ctrl_id_,
            this->ctrl_network_, this->state_.magic, this->state_.paired);
 }

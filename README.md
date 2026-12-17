@@ -70,7 +70,8 @@ x3d_sniffer:
     power_dbm: 9             # -2..+13 dBm (RFM69HW PA1+PA2, never the +20 dBm mode)
     max_airtime_per_hour: 3s # 868.7-869.2 MHz allows a 0.1 % duty cycle (3.6 s/h)
     transmit_allowed:
-      name: "Transmit allowed"   # switch, always OFF after boot: nothing is sent while it is off
+      name: "Transmit allowed"   # switch: nothing is sent while it is off
+      # restore_mode: RESTORE_DEFAULT_OFF (default) keeps its last state across reboots, OFF the first time
     result:
       name: "Controller result"  # text sensor with the outcome of the last operation
 ```
