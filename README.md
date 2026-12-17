@@ -106,6 +106,11 @@ every receiver model accepts a second controller. Test on a receiver you can res
   pairing as described in [Controller mode](#controller-mode-experimental); the Tydom keeps pairing open on the
   next free slot for ~15 s, then reads `16 01` of the new receiver (answer `01 01`). The thermostat association is
   not affected. The network byte is `0x80 | network`: the Tydom Home uses network 0.
+- Zone off / on: the Tydom writes `16 31` = `ff 01` (off; the receiver then reports `f5` with status flag `0x20`)
+  and `ff 00` (back on, the previous setpoint is restored). The thermostat "mode" key does the same, preceded by a
+  write of `16 41` = `39 07`. Setpoints are written as `<setpoint ×2> 07`.
+- Tested with the controller mode on an RF 4890 already paired with its thermostat and a Tydom: pairing in network 4,
+  read of `16 11`, setpoint write and off / on are accepted, and the Tydom keeps controlling the receiver in network 0.
 - The anti-replay counter of every device (Tydom, thermostats) increases by one per message, as decoded with
   the algorithm of x3d-lib-2.
 - On the thermostat, the first button press only wakes it up (it reads `16 01`, `16 41`, `16 11` of its receiver);
