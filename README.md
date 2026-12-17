@@ -51,7 +51,7 @@ See [`example.yaml`](example.yaml).
    `16 31` with a single bit set in the target field: the bit number is the zone.
 4. Add the thermostats, `box_id` and `raw_ignore` and flash again.
 
-## What has been observed (Tydom Home, firmware 03.27.34)
+## What has been observed (Tydom Home firmware 03.27.34, Tybox 5101 thermostats, RF 4890 receivers)
 
 - Every thermostat broadcasts its room temperature every **5 minutes**, in the message header
   (`05 98 08 00 <temp LE, 1/100 °C>`). The header flag `0x10` (`15 98`) means battery low.
