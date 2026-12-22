@@ -93,6 +93,7 @@ class X3DSniffer : public Component,
   void set_transmit_switch(TransmitSwitch *s) { this->tx_switch_ = s; }
   void set_poll_interval(uint32_t ms) { this->poll_interval_ms_ = ms; }
   void set_result_sensor(text_sensor::TextSensor *s) { this->result_sensor_ = s; }
+  void set_backup_sensor(text_sensor::TextSensor *s) { this->backup_sensor_ = s; }
   void set_transmit_allowed(bool allowed);
 
   // Actions (called from Home Assistant through api actions). slot = device number in our network (0-15).
@@ -104,6 +105,7 @@ class X3DSniffer : public Component,
   void set_zone_on(int slot, bool on);                 // 16 31 = ff 00 (on) / ff 01 (off), as the Tydom
   void poll();                                         // one read of 16 11 for every zone with a slot
   void forget(int slot);                               // drop a slot locally, without transmitting
+  void restore(const char *backup);                    // pairings + counter from the backup text sensor
 #endif
 
  protected:
@@ -187,6 +189,7 @@ class X3DSniffer : public Component,
   void finish_();
   void result_(const char *fmt, ...);
   void save_state_();
+  void publish_backup_();
 
   uint32_t ctrl_id_{0};
   uint8_t ctrl_network_{4};
@@ -196,6 +199,9 @@ class X3DSniffer : public Component,
   uint32_t last_poll_ms_{0};
   TransmitSwitch *tx_switch_{nullptr};
   text_sensor::TextSensor *result_sensor_{nullptr};
+  text_sensor::TextSensor *backup_sensor_{nullptr};
+  int32_t backup_paired_{-1};      // pairings in the last published backup (-1 = never published)
+  uint32_t last_backup_ms_{0};
   bool tx_allowed_{false};
   ESPPreferenceObject pref_;
   SavedState state_{0, 0, 0};

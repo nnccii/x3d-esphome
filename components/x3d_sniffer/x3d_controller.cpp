@@ -28,6 +28,8 @@ static const uint8_t MODE_STANDBY = 0x04, MODE_TX = 0x0C, MODE_RX = 0x10;
 static const uint32_t COPY_INTERVAL_MS = 20;   // copies every ~18-20 ms, as the Tydom
 static const uint32_t QUIET_BEFORE_TX_MS = 400;
 static const uint32_t MAX_WAIT_FOR_AIR_MS = 10000;
+static const uint32_t BACKUP_INTERVAL_MS = 3600000;
+static const uint32_t RESTORE_MARGIN = 1000;   // messages possibly sent since the backup (a poll every 10 min: 144 a day)
 
 void TransmitSwitch::write_state(bool state) {
   if (this->parent_ != nullptr)
@@ -61,6 +63,20 @@ void X3DSniffer::result_(const char *fmt, ...) {
 void X3DSniffer::save_state_() {
   this->pref_.save(&this->state_);
   global_preferences->sync();  // the anti-replay counter must survive a reboot
+}
+
+// Backup text: pairings (hexadecimal mask) and anti-replay counter, e.g. "007f-12345". Published at boot, when the
+// pairings change, then every hour (the counter moves with every message).
+void X3DSniffer::publish_backup_() {
+  uint32_t now = millis();
+  if (this->backup_sensor_ == nullptr ||
+      (this->backup_paired_ == this->state_.paired && now - this->last_backup_ms_ < BACKUP_INTERVAL_MS))
+    return;
+  this->backup_paired_ = this->state_.paired;
+  this->last_backup_ms_ = now;
+  char text[16];
+  snprintf(text, sizeof(text), "%04x-%u", this->state_.paired, (unsigned) this->state_.magic);
+  this->backup_sensor_->publish_state(text);
 }
 
 uint32_t X3DSniffer::airtime_last_hour_() {
@@ -134,6 +150,33 @@ void X3DSniffer::forget(int slot) {
   this->state_.paired &= ~(1 << slot);
   this->save_state_();
   this->result_("slot %d forgotten locally (paired mask %04x)", slot, this->state_.paired);
+}
+
+// Replacement board (same radio_id and network): takes over the pairings without pairing again. The counter restarts
+// RESTORE_MARGIN ahead of the backup. On a board that already has pairings, it is only ever moved forward.
+void X3DSniffer::restore(const char *backup) {
+  unsigned paired = 0, counter = 0;
+  char extra;
+  if (sscanf(backup, "%4x-%5u%c", &paired, &counter, &extra) != 2 || paired == 0 || counter == 0 || counter > 0xffff) {
+    this->result_("refused: backup not understood (expected e.g. 007f-12345)");
+    return;
+  }
+  if (this->op_ != Op::NONE || !this->queue_.empty()) {
+    this->result_("refused: another operation is running");
+    return;
+  }
+  uint16_t next = (counter - 1 + RESTORE_MARGIN) % 0xffff + 1;  // the counter runs from 1 to 65535
+  uint16_t ahead = next - this->state_.magic;
+  if (this->state_.paired != 0 && (ahead == 0 || ahead >= 0x8000)) {
+    this->result_("refused: the counter would go back (now %u, backup %u)", (unsigned) this->state_.magic, counter);
+    return;
+  }
+  this->state_.paired = paired;
+  this->state_.magic = next;
+  this->save_state_();
+  this->backup_paired_ = -1;  // publish the new backup now
+  this->last_poll_ms_ = 0;    // and check the receivers with a poll (if transmitting is allowed)
+  this->result_("restored: paired mask %04x, counter %u", paired, (unsigned) next);
 }
 
 bool X3DSniffer::start_(Op op, uint16_t target, uint16_t reg, uint16_t value) {
@@ -233,6 +276,7 @@ void X3DSniffer::controller_setup_() {
 }
 
 void X3DSniffer::controller_loop_() {
+  this->publish_backup_();
   // Automatic poll: first one 15 s after boot (the climate state is unknown until then), then every poll_interval (only when transmitting is allowed and
   // some zone with a controller slot is paired).
   if (this->poll_interval_ms_ > 0 && this->tx_allowed_ && this->queue_.empty() && this->op_ == Op::NONE) {

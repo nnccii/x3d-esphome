@@ -74,6 +74,8 @@ x3d_sniffer:
       # restore_mode: RESTORE_DEFAULT_OFF (default) keeps its last state across reboots, OFF the first time
     result:
       name: "Controller result"  # text sensor with the outcome of the last operation
+    backup:
+      name: "Controller backup"  # optional: pairings + counter, to replace the board (see below)
     poll_interval: 10min     # optional: grouped read of 16 11 of the zones with a controller_slot (0 = off)
 ```
 
@@ -94,7 +96,8 @@ acknowledged. It is refused while transmitting is not allowed.
 
 Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
 `pair()`, `unpair(slot)`, `forget(slot)`, `read_register(slot, reg)`, `write_register(slot, reg, value)`,
-`write_setpoint(slot, temperature)`, `set_zone_on(slot, on)`, `poll()` (one read of `16 11` for all zones).
+`write_setpoint(slot, temperature)`, `set_zone_on(slot, on)`, `poll()` (one read of `16 11` for all zones),
+`restore(backup)`.
 
 - Frames are built exactly like the ones of a Tydom Home (unit-tested byte for byte against captured frames,
   anti-replay counter included). The counter and the paired slots are kept in flash.
@@ -104,6 +107,10 @@ Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
 - Unpairing sends a reset (action `00`, register `e0 00`) to the slot.
 - Removing the receiver from the Tydom app afterwards (Tydom reset of its own slot) keeps our association: the
   receiver still answers our reads.
+- Replacing the board without pairing again: the optional `backup:` text sensor (under `controller:`) publishes the
+  pairings and the counter, e.g. `007f-12345`, at boot, when the pairings change and every hour. On a new board with
+  the same configuration, `restore(backup)` takes them over, with the counter 1000 ahead. Not tested on a real
+  replacement yet.
 - Each message is sent 5 times (pass counter 4 to 0) and answers are collected for 2 to 6 s.
 - Safety: one operation at a time, listen before talk (no transmission within 400 ms of a received frame),
   transmit time accounted per rolling hour, refused when the switch is off.

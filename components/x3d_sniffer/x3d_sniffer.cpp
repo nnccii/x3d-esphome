@@ -268,6 +268,8 @@ void X3DSniffer::publish_setpoint_(Thermostat &th, uint8_t value2, const char *s
 }
 
 void X3DSniffer::apply_read_1611_(Thermostat &th, uint8_t b0, uint8_t b1, const char *source) {
+  if (b0 == 0 && b1 == 0)
+    return;  // acknowledged but no data (seen once, every zone at the same time): would show an off zone as heating
   if (b1 != th.last_flags) {
     th.last_flags = b1;
     ESP_LOGI(TAG, "zone %d: status 0x%02x (%s)", th.zone, b1, source);
