@@ -143,7 +143,10 @@ relay clicks any more.
 - `remote_forget("a1b2c3")` stops answering. The pairing is in the `backup:` text (`007f-12345,a1b2c3:0`).
 - The receiver left alone gets no temperature any more: switch it off, or pair its thermostat again
   (`association_mode(slot)` reopens it if it is paired with the board).
-- Tested with one Tybox 5101; about 25 ms of transmit time per message.
+- Tested with two versions of the Tybox 5101 (one reads `16 01`, `16 41`, `16 11` when it wakes up and shows the
+  setpoint, the other only reads `16 11` and shows ON); about 25 ms of transmit time per message.
+- On the first version, the first press after waking up shows the new value for an instant, then goes back and sends the
+  old one: it does the same with its RF 4890.
 
 Use at your own risk: a receiver keeps several associations (thermostat, Tydom, ...), but nothing guarantees that
 every receiver model accepts a second controller. Test on a receiver you can reset (RF 4890: button 20 s).
