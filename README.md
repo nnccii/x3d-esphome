@@ -109,8 +109,9 @@ Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
   receiver still answers our reads.
 - Replacing the board without pairing again: the optional `backup:` text sensor (under `controller:`) publishes the
   pairings and the counter, e.g. `007f-12345`, at boot, when the pairings change and every hour. On a new board with
-  the same configuration, `restore(backup)` takes them over, with the counter 1000 ahead. Not tested on a real
-  replacement yet.
+  the same configuration, `restore(backup)` takes them over, with the counter 1000 ahead. Tested on
+  the board in service: the receivers accept the jump (the first read after it is acknowledged but empty, the next one
+  is normal). Not tested on a real replacement board yet.
 - Each message is sent 5 times (pass counter 4 to 0) and answers are collected for 2 to 6 s.
 - Safety: one operation at a time, listen before talk (no transmission within 400 ms of a received frame),
   transmit time accounted per rolling hour, refused when the switch is off.
