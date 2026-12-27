@@ -106,7 +106,7 @@ Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
   state `e0`), the receiver answers with a token, the controller sends it back with state `e5`.
 - `association_mode(slot)` puts an already paired receiver in pairing mode without its button (to pair another
   controller with a receiver out of reach): write of `14 01` = `00 00`, as the "association mode" button of the Tydom
-  app. Same frame as the Tydom, not tried on a receiver yet.
+  app. Tested on an RF 4890: its LED blinks, and it still answers our reads afterwards.
 - Unpairing sends a reset (action `00`, register `e0 00`) to the slot.
 - Removing the receiver from the Tydom app afterwards (Tydom reset of its own slot) keeps our association: the
   receiver still answers our reads.
