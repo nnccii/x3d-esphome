@@ -97,13 +97,16 @@ acknowledged. It is refused while transmitting is not allowed.
 Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
 `pair()`, `unpair(slot)`, `forget(slot)`, `read_register(slot, reg)`, `write_register(slot, reg, value)`,
 `write_setpoint(slot, temperature)`, `set_zone_on(slot, on)`, `poll()` (one read of `16 11` for all zones),
-`restore(backup)`.
+`association_mode(slot)`, `restore(backup)`.
 
 - Frames are built exactly like the ones of a Tydom Home (unit-tested byte for byte against captured frames,
   anti-replay counter included). The counter and the paired slots are kept in flash.
 - Pairing (as captured from a Tydom Home with an RF 4890): put the receiver in pairing mode (button 3 s), call
   `pair()`. The controller opens pairing (message type `02`, header `85 98 00`, target `ff1f`, first free slot,
   state `e0`), the receiver answers with a token, the controller sends it back with state `e5`.
+- `association_mode(slot)` puts an already paired receiver in pairing mode without its button (to pair another
+  controller with a receiver out of reach): write of `14 01` = `00 00`, as the "association mode" button of the Tydom
+  app. Same frame as the Tydom, not tried on a receiver yet.
 - Unpairing sends a reset (action `00`, register `e0 00`) to the slot.
 - Removing the receiver from the Tydom app afterwards (Tydom reset of its own slot) keeps our association: the
   receiver still answers our reads.

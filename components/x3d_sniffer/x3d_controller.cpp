@@ -105,6 +105,10 @@ void X3DSniffer::set_zone_on(int slot, bool on) {
   this->enqueue_(Op::WRITE, slot_mask(slot), 0x1631, on ? 0x00ff : 0x01ff);
 }
 
+// Same as "association mode" in the Tydom app: the paired receiver waits for another controller or thermostat, as
+// after 3 s on its button.
+void X3DSniffer::association_mode(int slot) { this->enqueue_(Op::WRITE, slot_mask(slot), 0x1401, 0x0000); }
+
 void X3DSniffer::poll() {
   if (!this->tx_allowed_) {
     this->result_("refused: transmit not allowed (switch off)");

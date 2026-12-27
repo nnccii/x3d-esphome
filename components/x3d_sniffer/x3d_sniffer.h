@@ -103,6 +103,7 @@ class X3DSniffer : public Component,
   void write_register(int slot, uint16_t reg, uint16_t value);
   void write_setpoint(int slot, float temperature);   // register 16 31, as the Tydom writes it
   void set_zone_on(int slot, bool on);                 // 16 31 = ff 00 (on) / ff 01 (off), as the Tydom
+  void association_mode(int slot);                     // 14 01 = 00 00: puts the receiver in pairing mode
   void poll();                                         // one read of 16 11 for every zone with a slot
   void forget(int slot);                               // drop a slot locally, without transmitting
   void restore(const char *backup);                    // pairings + counter from the backup text sensor
