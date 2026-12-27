@@ -2,7 +2,8 @@
 #include "esphome/core/log.h"
 
 // Receiver. Without "controller:" in the configuration this file is listen-only: only 0x04 (standby) and
-// 0x10 (receive) are ever written to RegOpMode. Transmission lives in x3d_controller.cpp (USE_X3D_CONTROLLER).
+// 0x10 (receive) are ever written to RegOpMode. Transmission lives in x3d_controller.cpp and x3d_receiver.cpp
+// (USE_X3D_CONTROLLER).
 
 namespace esphome {
 namespace x3d_sniffer {
@@ -127,13 +128,15 @@ void X3DSniffer::setup() {
 #endif
 }
 
-void X3DSniffer::read_frame_() {
+// Reads the packet waiting in the FIFO (66-byte buffer) and restarts the reception. *read_len = 0: nothing to read.
+// Returns true if the CRC is right.
+bool X3DSniffer::read_packet_(uint8_t *buf, int *rssi10, uint8_t *read_len) {
+  *read_len = 0;
   if ((this->read_reg_(REG_IRQFLAGS2) & 0x04) == 0)  // PayloadReady
-    return;
-  int rssi10 = -(int) this->read_reg_(REG_RSSIVALUE) * 5;  // tenths of dBm
+    return false;
+  *rssi10 = -(int) this->read_reg_(REG_RSSIVALUE) * 5;  // tenths of dBm
   this->write_reg_(REG_OPMODE, MODE_STANDBY);
 
-  uint8_t buf[66];
   this->enable();
   this->write_byte(REG_FIFO);
   buf[0] = this->read_byte();
@@ -149,19 +152,37 @@ void X3DSniffer::read_frame_() {
     uint16_t crc = crc16_xmodem(buf, buf[0] - 2);
     valid = crc == ((uint16_t) buf[buf[0] - 2] << 8 | buf[buf[0] - 1]);
   }
-  uint8_t shown = (buf[0] >= 3 && buf[0] <= 64) ? buf[0] : (uint8_t) (len + 1);
+  *read_len = (buf[0] >= 3 && buf[0] <= 64) ? buf[0] : (uint8_t) (len + 1);
+  this->last_rx_ms_ = millis();
+  if (valid) {
+    this->frames_ok_++;
+  } else {
+    this->frames_bad_++;
+  }
+  return valid;
+}
+
+void X3DSniffer::read_frame_() {
+  uint32_t rx_us = micros();
+  uint8_t buf[66];
+  int rssi10 = 0;
+  uint8_t shown = 0;
+  bool valid = this->read_packet_(buf, &rssi10, &shown);
+  if (shown == 0)
+    return;
+#ifdef USE_X3D_CONTROLLER
+  if (valid)
+    this->receiver_message_(buf, rx_us);  // first: the answers must leave in their time slots
+#endif
   char hex[64 * 2 + 1];
   for (uint8_t i = 0; i < shown; i++)
     snprintf(&hex[i * 2], 3, "%02x", buf[i]);
   hex[shown * 2] = 0;
 
-  this->last_rx_ms_ = millis();
   if (!valid) {
-    this->frames_bad_++;
     ESP_LOGD(TAG, "bad CRC rssi=%d.%d %s", rssi10 / 10, abs(rssi10 % 10), hex);
     return;
   }
-  this->frames_ok_++;
   uint32_t dev = device_id(buf);
 
   // X3D mesh: the initiator sends 5 copies (counter 04 -> 00), then every addressed device answers by
@@ -249,9 +270,20 @@ void X3DSniffer::decode_thermostat_(const uint8_t *buf) {
           th.climate->current_temperature = temperature;
           th.climate->publish_state();
         }
+#ifdef USE_X3D_CONTROLLER
+        if (th.remote != nullptr) {
+          th.remote->current_temperature = temperature;
+          th.remote->publish_state();
+        }
+#endif
       }
     } else if (buf[0] >= 32 && buf[4] == 0x0c && buf[23] == 0x09 && buf[24] == 0x16 && buf[25] == 0x31) {
       ESP_LOGI(TAG, "%06x: writes 16 31 = %02x %02x", (unsigned) dev, buf[28], buf[29]);
+#ifdef USE_X3D_CONTROLLER
+      // Paired with us only: its receiver does not get this setpoint any more.
+      if (th.remote_slot >= 0 && ((buf[17] | buf[18] << 8) & ~(1 << th.remote_slot)) == 0)
+        return;
+#endif
       this->apply_write_1631_(th, buf[28], buf[29], "thermostat");
     }
     return;

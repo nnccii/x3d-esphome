@@ -97,7 +97,7 @@ acknowledged. It is refused while transmitting is not allowed.
 Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
 `pair()`, `unpair(slot)`, `forget(slot)`, `read_register(slot, reg)`, `write_register(slot, reg, value)`,
 `write_setpoint(slot, temperature)`, `set_zone_on(slot, on)`, `poll()` (one read of `16 11` for all zones),
-`association_mode(slot)`, `restore(backup)`.
+`association_mode(slot)`, `restore(backup)`, `remote_pair()`, `remote_forget(radio_id)`.
 
 - Frames are built exactly like the ones of a Tydom Home (unit-tested byte for byte against captured frames,
   anti-replay counter included). The counter and the paired slots are kept in flash.
@@ -118,6 +118,32 @@ Methods for `api: actions:` lambdas (see [`example.yaml`](example.yaml)):
 - Each message is sent 5 times (pass counter 4 to 0) and answers are collected for 2 to 6 s.
 - Safety: one operation at a time, listen before talk (no transmission within 400 ms of a received frame),
   transmit time accounted per rolling hour, refused when the switch is off.
+
+### Thermostat as a remote control (receiver role)
+
+With `remote_climate:`, a Tybox 5101 can be paired with the board instead of its receiver: its buttons then drive a
+climate entity (setpoint, off / heat) that an automation can link to anything, an air conditioner for example, and no
+relay clicks any more.
+
+```yaml
+  thermostats:
+    - radio_id: "a1b2c3"
+      temperature: { name: "Living room temperature" }   # still received every 5 minutes
+      remote_climate:
+        name: "Living room Tybox"
+```
+
+- Pairing: on the Tybox, `mode` and `+` for 3 s (`rF01`), `−` for 3 s to leave its receiver (`rF00`); call
+  `remote_pair()` (open for 2 minutes), then a short `+` (`rF01`). Short press on `mode` and `+` together to leave.
+- The board answers as an RF 4890 (3 answers in the time slots after the 5 copies; compared byte for byte with captured
+  answers): registers `16 01`, `16 41` and `16 11` read when the thermostat wakes up, writes of `16 31` / `16 41`,
+  temperature every 5 minutes. Registers it does not know (`2b 06`, `2b 09`) are passed on without being acknowledged,
+  as the real receiver does.
+- A change from Home Assistant is only stored: the thermostat reads it the next time it wakes up.
+- `remote_forget("a1b2c3")` stops answering. The pairing is in the `backup:` text (`007f-12345,a1b2c3:0`).
+- The receiver left alone gets no temperature any more: switch it off, or pair its thermostat again
+  (`association_mode(slot)` reopens it if it is paired with the board).
+- Tested with one Tybox 5101; about 25 ms of transmit time per message.
 
 Use at your own risk: a receiver keeps several associations (thermostat, Tydom, ...), but nothing guarantees that
 every receiver model accepts a second controller. Test on a receiver you can reset (RF 4890: button 20 s).

@@ -84,6 +84,9 @@ x3d_sniffer:
 #     - action: x3d_pair
 #       then:
 #         - lambda: id(x3d).pair();
+#     - action: x3d_remote_pair
+#       then:
+#         - lambda: id(x3d).remote_pair();
 #     - action: x3d_association_mode
 #       variables: { slot: int }
 #       then:

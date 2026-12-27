@@ -23,6 +23,7 @@ x3d_ns = cg.esphome_ns.namespace("x3d_sniffer")
 X3DSniffer = x3d_ns.class_("X3DSniffer", cg.Component, spi.SPIDevice)
 TransmitSwitch = x3d_ns.class_("TransmitSwitch", switch.Switch)
 X3DClimate = x3d_ns.class_("X3DClimate", climate.Climate)
+X3DRemoteClimate = x3d_ns.class_("X3DRemoteClimate", climate.Climate)
 
 CONF_IRQ_PIN = "irq_pin"
 CONF_FRAME = "frame"
@@ -47,6 +48,7 @@ CONF_TRANSMIT_ALLOWED = "transmit_allowed"
 CONF_RESULT = "result"
 CONF_POLL_INTERVAL = "poll_interval"
 CONF_BACKUP = "backup"
+CONF_REMOTE_CLIMATE = "remote_climate"
 
 
 def radio_id(value):
@@ -66,6 +68,9 @@ THERMOSTAT_SCHEMA = cv.Schema(
         cv.Optional(CONF_CONTROLLER_SLOT, default=-1): cv.int_range(min=-1, max=15),
         # Thermostat entity: state read from the receiver; changes are written by the controller.
         cv.Optional(CONF_CLIMATE): climate.climate_schema(X3DClimate),
+        # Receiver role: once this thermostat is paired with us (remote_pair()), its buttons drive this entity instead
+        # of a heating relay. Needs "controller:" (we have to answer the thermostat).
+        cv.Optional(CONF_REMOTE_CLIMATE): climate.climate_schema(X3DRemoteClimate),
         cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
             unit_of_measurement=UNIT_CELSIUS,
             accuracy_decimals=2,
@@ -120,6 +125,8 @@ CONTROLLER_SCHEMA = cv.Schema(
 def _validate_controller(config):
     ctrl = config.get(CONF_CONTROLLER)
     if ctrl is None:
+        if any(CONF_REMOTE_CLIMATE in th for th in config[CONF_THERMOSTATS]):
+            raise cv.Invalid("remote_climate needs a controller")
         return config
     others = set(config[CONF_RAW_IGNORE]) | {th[CONF_RADIO_ID] for th in config[CONF_THERMOSTATS]}
     if CONF_BOX_ID in config:
@@ -207,3 +214,6 @@ async def to_code(config):
             cg.add(var.set_result_sensor(await text_sensor.new_text_sensor(ctrl[CONF_RESULT])))
         if CONF_BACKUP in ctrl:
             cg.add(var.set_backup_sensor(await text_sensor.new_text_sensor(ctrl[CONF_BACKUP])))
+        for th in config[CONF_THERMOSTATS]:
+            if CONF_REMOTE_CLIMATE in th:
+                cg.add(var.add_remote(th[CONF_RADIO_ID], await climate.new_climate(th[CONF_REMOTE_CLIMATE])))

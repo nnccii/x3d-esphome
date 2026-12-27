@@ -158,6 +158,76 @@ inline uint8_t pair_payload(uint8_t *p, uint16_t transfer, uint8_t slot, uint16_
   return 20;
 }
 
+// --- receiver role: answers of an RF 4890 to its thermostat ---------------------------------------------
+// The sender repeats its message 5 times (pass 04 to 00), one copy every ~18 ms, then every receiver of its network
+// sends the frame back in its own time slot: 3 rounds, pass <round><slot>, slots in ascending, descending, then
+// ascending order, with its acknowledge bits set and, for a read, its data filled in.
+
+inline uint8_t payload_index(const uint8_t *frame) { return IDX_HEADER_LEN + (frame[IDX_HEADER_LEN] & 0x1f); }
+
+inline void set_crc(uint8_t *frame) {
+  uint8_t len = frame[IDX_LEN];
+  uint16_t crc = crc16_xmodem(frame, len - 2);
+  frame[len - 2] = crc >> 8;
+  frame[len - 1] = crc & 0xff;
+}
+
+// Position of an answer after the last copy: 0 = right after it, 1 = one slot later...
+inline int answer_position(uint8_t round, uint8_t slot, uint8_t devices) {
+  return round == 1 ? slot : round == 2 ? 2 * devices - 1 - slot : 2 * devices + slot;
+}
+
+// Turns the received message into our answer. processed: also acknowledge the content (a real receiver only passes on
+// what it does not know, such as registers 2b 06 and 2b 09). data: 2 bytes for a read, nullptr otherwise.
+inline void make_answer(uint8_t *frame, uint8_t round, uint8_t slot, bool processed, const uint8_t *data) {
+  uint8_t *p = &frame[payload_index(frame)];
+  uint16_t bit = 1 << slot;
+  p[P_PASS] = round << 4 | slot;
+  put_le16(&p[P_TRANSFER_ACK], get_le16(&p[P_TRANSFER_ACK]) | bit);
+  if (processed) {
+    put_le16(&p[P_TARGET_ACK], get_le16(&p[P_TARGET_ACK]) | bit);
+    if (data != nullptr && &p[P_DATA + 2 * slot + 2] <= &frame[frame[IDX_LEN] - 2]) {
+      p[P_DATA + 2 * slot] = data[0];
+      p[P_DATA + 2 * slot + 1] = data[1];
+    }
+  }
+  set_crc(frame);
+}
+
+// Answer of a receiver in pairing mode: its token, then the same token confirmed.
+inline void make_pair_answer(uint8_t *frame, uint8_t slot, uint16_t token) {
+  uint8_t *p = &frame[payload_index(frame)];
+  p[P_PASS] = 0x40 | slot;
+  put_le16(&p[P_TRANSFER_ACK], get_le16(&p[P_TRANSFER_ACK]) | 1 << slot);
+  put_le16(&p[P_PAIR_TOKEN], token);
+  set_crc(frame);
+}
+
+// Writes and notifications acknowledged by a receiver: setpoint, on / off, timer; 00 01 = room temperature.
+// Not the unpairing (00, e0 00): transfer acknowledged only.
+inline bool receiver_accepts(uint8_t action, uint16_t reg) {
+  return action == ACTION_WRITE ? (reg == 0x1631 || reg == 0x1641 || reg == 0x1661) : action == 0x00 && reg == 0x0001;
+}
+
+// Registers read by the thermostat when it wakes up. Returns false for a register we do not know.
+inline bool receiver_register(uint16_t reg, bool on, uint8_t setpoint2, uint8_t *data) {
+  data[0] = data[1] = 0;
+  switch (reg) {
+    case 0x1601:
+      data[0] = data[1] = 0x01;
+      return true;
+    case 0x1641:
+      data[0] = 0x01;
+      return true;
+    case 0x1611:  // setpoint x 2 + status, f5 21 when off
+      data[0] = on ? setpoint2 : 0xf5;
+      data[1] = on ? 0x00 : 0x21;
+      return true;
+    default:
+      return false;
+  }
+}
+
 }  // namespace frame
 }  // namespace x3d_sniffer
 }  // namespace esphome

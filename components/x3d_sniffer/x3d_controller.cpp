@@ -8,6 +8,7 @@
 //  - transmit time limited per rolling hour (3 s by default, i.e. 0.083 % duty cycle);
 //  - listen before talk: no transmission within 400 ms of a received frame;
 //  - one operation at a time, 5 copies per message (as the Tydom does), no relaying of other devices.
+// The receiver role (answers to a thermostat paired with us) is in x3d_receiver.cpp.
 
 #include "x3d_sniffer.h"
 
@@ -16,6 +17,7 @@
 #include "x3d_frame.h"
 #include "esphome/core/log.h"
 #include <cstdarg>
+#include <cstring>
 
 namespace esphome {
 namespace x3d_sniffer {
@@ -74,8 +76,11 @@ void X3DSniffer::publish_backup_() {
     return;
   this->backup_paired_ = this->state_.paired;
   this->last_backup_ms_ = now;
-  char text[16];
-  snprintf(text, sizeof(text), "%04x-%u", this->state_.paired, (unsigned) this->state_.magic);
+  char text[128];
+  int n = snprintf(text, sizeof(text), "%04x-%u", this->state_.paired, (unsigned) this->state_.magic);
+  for (auto &th : this->thermostats_)  // thermostats paired with us: ",a1b2c3:0"
+    if (th.remote != nullptr && th.remote_slot >= 0 && n < (int) sizeof(text) - 12)
+      n += snprintf(&text[n], sizeof(text) - n, ",%06x:%d", (unsigned) th.radio_id, th.remote_slot);
   this->backup_sensor_->publish_state(text);
 }
 
@@ -160,8 +165,8 @@ void X3DSniffer::forget(int slot) {
 // RESTORE_MARGIN ahead of the backup. On a board that already has pairings, it is only ever moved forward.
 void X3DSniffer::restore(const char *backup) {
   unsigned paired = 0, counter = 0;
-  char extra;
-  if (sscanf(backup, "%4x-%5u%c", &paired, &counter, &extra) != 2 || paired == 0 || counter == 0 || counter > 0xffff) {
+  int used = 0;
+  if (sscanf(backup, "%4x-%5u%n", &paired, &counter, &used) != 2 || (backup[used] != 0 && backup[used] != ',') || paired == 0 || counter == 0 || counter > 0xffff) {
     this->result_("refused: backup not understood (expected e.g. 007f-12345)");
     return;
   }
@@ -178,6 +183,17 @@ void X3DSniffer::restore(const char *backup) {
   this->state_.paired = paired;
   this->state_.magic = next;
   this->save_state_();
+  unsigned id = 0, slot = 0;
+  for (const char *s = &backup[used]; sscanf(s, ",%6x:%2u", &id, &slot) == 2; s = strchr(s + 1, ',')) {
+    for (auto &th : this->thermostats_) {
+      if (th.remote == nullptr || th.radio_id != id || slot > 15)
+        continue;
+      th.remote_slot = slot;
+      this->save_remote_(th);
+    }
+    if (strchr(s + 1, ',') == nullptr)
+      break;
+  }
   this->backup_paired_ = -1;  // publish the new backup now
   this->last_poll_ms_ = 0;    // and check the receivers with a poll (if transmitting is allowed)
   this->result_("restored: paired mask %04x, counter %u", paired, (unsigned) next);
@@ -277,6 +293,7 @@ void X3DSniffer::controller_setup_() {
     this->tx_switch_->restore(false);
   ESP_LOGI(TAG, "controller %06x, network %d, anti-replay counter %u, paired mask %04x", (unsigned) this->ctrl_id_,
            this->ctrl_network_, this->state_.magic, this->state_.paired);
+  this->receiver_setup_();
 }
 
 void X3DSniffer::controller_loop_() {

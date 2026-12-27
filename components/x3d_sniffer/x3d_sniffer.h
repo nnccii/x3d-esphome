@@ -38,6 +38,22 @@ class X3DClimate : public climate::Climate {
 };
 
 #ifdef USE_X3D_CONTROLLER
+// A thermostat paired with us instead of (or next to) its receiver: setpoint and on / off chosen on its buttons.
+// Changes from Home Assistant are only stored: the thermostat reads them when it wakes up.
+class X3DRemoteClimate : public climate::Climate {
+ public:
+  void set_parent(X3DSniffer *parent, size_t index) {
+    this->parent_ = parent;
+    this->index_ = index;
+  }
+  climate::ClimateTraits traits() override;
+
+ protected:
+  void control(const climate::ClimateCall &call) override;
+  X3DSniffer *parent_{nullptr};
+  size_t index_{0};
+};
+
 // "Transmit allowed" switch: the controller never transmits while it is off. State at boot: restore mode.
 class TransmitSwitch : public switch_::Switch {
  public:
@@ -107,6 +123,12 @@ class X3DSniffer : public Component,
   void poll();                                         // one read of 16 11 for every zone with a slot
   void forget(int slot);                               // drop a slot locally, without transmitting
   void restore(const char *backup);                    // pairings + counter from the backup text sensor
+
+  // Receiver role (x3d_receiver.cpp), for the thermostats with a "remote_climate".
+  void add_remote(uint32_t radio_id, X3DRemoteClimate *climate);
+  void remote_pair();                        // for 2 minutes, answer a known thermostat in association mode
+  void remote_forget(const char *radio_id);  // stop answering this thermostat
+  void remote_control(size_t index, const climate::ClimateCall &call);
 #endif
 
  protected:
@@ -121,6 +143,16 @@ class X3DSniffer : public Component,
     int last_setpoint2{-1};    // last published setpoint x 2
     int last_flags{-1};        // last status byte of register 16 11
     int last_battery_low{-1};  // last published battery state
+#ifdef USE_X3D_CONTROLLER
+    X3DRemoteClimate *remote{nullptr};  // receiver role for this thermostat
+    int remote_slot{-1};                // our slot in the network of the thermostat, -1 = not paired
+    bool remote_on{true};
+    uint8_t remote_setpoint2{42};
+    uint16_t remote_token{0};  // pairing in progress
+    uint8_t remote_msg_no{0};
+    uint32_t remote_msg_ms{0};
+    ESPPreferenceObject remote_pref;
+#endif
   };
   struct LastMsg {
     uint32_t dev;
@@ -132,6 +164,7 @@ class X3DSniffer : public Component,
   void write_reg_(uint8_t reg, uint8_t value);
   bool init_radio_();
   void read_frame_();
+  bool read_packet_(uint8_t *buf, int *rssi10, uint8_t *read_len);
   void decode_thermostat_(const uint8_t *buf);
   void decode_controller_(const uint8_t *buf);
   void publish_setpoint_(Thermostat &th, uint8_t value2, const char *source);
@@ -191,6 +224,19 @@ class X3DSniffer : public Component,
   void result_(const char *fmt, ...);
   void save_state_();
   void publish_backup_();
+  struct RemoteState {
+    int8_t slot;
+    uint8_t on;
+    uint8_t setpoint2;
+  } __attribute__((packed));
+  void receiver_setup_();
+  void receiver_message_(const uint8_t *buf, uint32_t rx_us);
+  void receiver_wait_(uint8_t *message, uint32_t *base_us, uint32_t offset_us);
+  bool receiver_send_(const uint8_t *answer);
+  void receiver_write_(Thermostat &th, uint16_t reg, uint8_t b0, uint8_t b1);
+  void save_remote_(Thermostat &th);
+  void publish_remote_(Thermostat &th);
+  uint32_t remote_pairing_until_{0};  // millis(), 0 = closed
 
   uint32_t ctrl_id_{0};
   uint8_t ctrl_network_{4};
